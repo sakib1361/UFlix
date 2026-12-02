@@ -3,6 +3,10 @@
 //! [`Engine`] owns the session (resume state persisted under the app's data folder); [`Torrent`] is a handle to one
 //! torrent; [`Torrent::stream`] opens a file for a player as a [`BlockingStream`], whose reads wait for pieces (librqbit
 //! prioritises the pieces being read) and can be cancelled from another thread.
+//!
+//! A torrent removed from the session (or forgotten before it starts) leaves its metadata (`<hash>.torrent`) and piece
+//! bitfield (`<hash>.bitv`) in the state folder's `cache/`. Adding it again restores both, so a magnet whose files are
+//! on disk needs no peers for its metadata and gets librqbit's fast-resume spot check instead of a full re-hash.
 
 mod stream;
 
@@ -206,12 +210,71 @@ pub struct SessionStats {
 pub struct Engine {
     session: Arc<Session>,
     rt: tokio::runtime::Handle,
+    state: PathBuf,
+}
+
+/// Resume data of torrents no longer in the session, under the state folder.
+const CACHE: &str = "cache";
+/// Cached torrents kept (a few KB each), newest first.
+const CACHE_LIMIT: usize = 300;
+const RESUME_EXTS: [&str; 2] = ["torrent", "bitv"];
+
+/// A 40-hex-digit info hash, as librqbit names its state files.
+fn is_hex_hash(hash: &str) -> bool {
+    hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Copies (or moves) a torrent's state files into the cache, then drops the oldest entries past [`CACHE_LIMIT`].
+fn cache_resume(state: &Path, hash: &str, keep_source: bool) {
+    let cache = state.join(CACHE);
+    if std::fs::create_dir_all(&cache).is_err() {
+        return;
+    }
+    for ext in RESUME_EXTS {
+        let (from, to) = (state.join(format!("{hash}.{ext}")), cache.join(format!("{hash}.{ext}")));
+        if !from.is_file() {
+            continue;
+        }
+        // the live bitfield is memory-mapped while the torrent is in the session: copy it, don't move it
+        if keep_source || std::fs::rename(&from, &to).is_err() {
+            let _ = std::fs::copy(&from, &to);
+            if !keep_source {
+                let _ = std::fs::remove_file(&from);
+            }
+        }
+    }
+    prune_cache(&cache);
+}
+
+fn prune_cache(cache: &Path) {
+    let Ok(dir) = std::fs::read_dir(cache) else { return };
+    let mut torrents: Vec<(std::time::SystemTime, String)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let hash = name.strip_suffix(".torrent")?.to_string();
+            Some((e.metadata().and_then(|m| m.modified()).ok()?, hash))
+        })
+        .collect();
+    if torrents.len() <= CACHE_LIMIT {
+        return;
+    }
+    torrents.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for (_, hash) in torrents.into_iter().skip(CACHE_LIMIT) {
+        forget_cached(cache, &hash);
+    }
+}
+
+fn forget_cached(cache: &Path, hash: &str) {
+    for ext in RESUME_EXTS {
+        let _ = std::fs::remove_file(cache.join(format!("{hash}.{ext}")));
+    }
 }
 
 impl Engine {
     /// Forgets saved torrents whose info hash `keep` rejects, before [`Engine::start`] would restore and resume them:
-    /// drops them from librqbit's `session.json` and deletes their `.torrent` / `.bitv` state files. Downloaded data
-    /// stays on disk. A session file that can't be read is left alone.
+    /// drops them from librqbit's `session.json` and moves their `.torrent` / `.bitv` state files to the cache.
+    /// Downloaded data stays on disk. A session file that can't be read is left alone.
     pub fn forget_saved(state_folder: &Path, keep: impl Fn(&str) -> bool) {
         let file = state_folder.join("session.json");
         let Ok(text) = std::fs::read_to_string(&file) else { return };
@@ -236,8 +299,7 @@ impl Engine {
             return;
         }
         for hash in dropped {
-            let _ = std::fs::remove_file(state_folder.join(format!("{hash}.torrent")));
-            let _ = std::fs::remove_file(state_folder.join(format!("{hash}.bitv")));
+            cache_resume(state_folder, &hash, false);
         }
     }
 
@@ -257,7 +319,7 @@ impl Engine {
             ..Default::default()
         };
         let session = Session::new_with_opts(default_folder.to_path_buf(), options).await.map_err(err)?;
-        Ok(Self { session, rt: tokio::runtime::Handle::current() })
+        Ok(Self { session, rt: tokio::runtime::Handle::current(), state: state_folder.to_path_buf() })
     }
 
     fn wrap(&self, handle: Arc<ManagedTorrent>) -> Torrent {
@@ -281,14 +343,21 @@ impl Engine {
     }
 
     async fn add_with(&self, url: &str, wanted: &Wanted) -> Result<Torrent> {
-        let source = if Path::new(url).is_file() { AddTorrent::from_local_filename(url).map_err(err)? } else { AddTorrent::from_url(url) };
+        let cached = self.restore_cached(url);
+        let source = match &cached {
+            Some((bytes, _)) => AddTorrent::from_bytes(bytes.clone()),
+            None if Path::new(url).is_file() => AddTorrent::from_local_filename(url).map_err(err)?,
+            None => AddTorrent::from_url(url),
+        };
         let (only_files, only_files_regex) = match wanted {
             Wanted::All => (None, None),
             Wanted::Index(i) => (Some(vec![*i]), None),
             // the path as librqbit sees it, '/' or '\' separated: match the last component exactly
             Wanted::Name(name) => (None, Some(format!(r"(?:^|[/\\]){}$", regex::escape(name)))),
         };
-        let options = AddTorrentOptions { overwrite: true, only_files, only_files_regex, ..Default::default() };
+        // a cached magnet keeps the link's trackers too (the cached file has those it was resolved with)
+        let trackers = cached.map(|(_, trackers)| trackers).filter(|t| !t.is_empty());
+        let options = AddTorrentOptions { overwrite: true, only_files, only_files_regex, trackers, ..Default::default() };
         let response = self.session.add_torrent(source, Some(options)).await.map_err(err)?;
         let handle = match response {
             AddTorrentResponse::Added(_, h) | AddTorrentResponse::AlreadyManaged(_, h) => h,
@@ -296,6 +365,26 @@ impl Engine {
         };
         handle.wait_until_initialized().await.map_err(err)?;
         Ok(self.wrap(handle))
+    }
+
+    /// For a magnet not in the session whose metadata is cached: puts its piece bitfield back where librqbit's
+    /// fast-resume looks for it and returns the cached `.torrent` with the link's trackers.
+    fn restore_cached(&self, url: &str) -> Option<(Vec<u8>, Vec<String>)> {
+        if !url.to_ascii_lowercase().starts_with("magnet:") {
+            return None;
+        }
+        let hash = magnet_info_hash(url).filter(|h| is_hex_hash(h))?;
+        if self.find(&hash).is_some() {
+            return None;
+        }
+        let cache = self.state.join(CACHE);
+        let bytes = std::fs::read(cache.join(format!("{hash}.torrent"))).ok()?;
+        let bitv = self.state.join(format!("{hash}.bitv"));
+        if !bitv.exists() {
+            let _ = std::fs::copy(cache.join(format!("{hash}.bitv")), &bitv);
+        }
+        let trackers = url.split(['?', '&']).filter_map(|p| p.strip_prefix("tr=")).filter_map(urlencoding_decode).collect();
+        Some((bytes, trackers))
     }
 
     pub fn torrents(&self) -> Vec<Torrent> {
@@ -306,8 +395,15 @@ impl Engine {
         self.torrents().into_iter().find(|t| t.info_hash().eq_ignore_ascii_case(info_hash))
     }
 
-    /// Removes a torrent from the session; its files stay on disk unless `delete_files`.
+    /// Removes a torrent from the session; its files stay on disk unless `delete_files`. Kept files keep their resume
+    /// data in the cache, so adding the torrent again neither waits for metadata nor re-hashes them.
     pub async fn remove(&self, torrent: &Torrent, delete_files: bool) -> Result<()> {
+        let hash = torrent.info_hash();
+        if delete_files {
+            forget_cached(&self.state.join(CACHE), &hash);
+        } else {
+            cache_resume(&self.state, &hash, true);
+        }
         self.session.delete(torrent.id().into(), delete_files).await.map_err(err)
     }
 
@@ -332,6 +428,25 @@ pub fn magnet_info_hash(url: &str) -> Option<String> {
     let start = lower.find("urn:btih:")? + 9;
     let hash: String = lower[start..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
     (!hash.is_empty()).then_some(hash)
+}
+
+/// Percent-decodes a magnet parameter (`%3A` → `:`, `+` stays), None if it isn't valid UTF-8.
+fn urlencoding_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Video extensions UFlix plays from a torrent.
@@ -418,6 +533,14 @@ mod tests {
         assert!(text.contains("aaaa") && !text.contains("bbbb"));
         assert!(dir.join("aaaa.torrent").exists() && dir.join("aaaa.bitv").exists());
         assert!(!dir.join("bbbb.torrent").exists() && !dir.join("bbbb.bitv").exists());
+        // forgotten state is kept for a later re-add
+        assert!(dir.join("cache/bbbb.torrent").exists() && dir.join("cache/bbbb.bitv").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn decodes_magnet_trackers() {
+        assert_eq!(super::urlencoding_decode("udp%3A%2F%2Ftracker.example%3A80").as_deref(), Some("udp://tracker.example:80"));
+        assert_eq!(super::urlencoding_decode("plain").as_deref(), Some("plain"));
     }
 }

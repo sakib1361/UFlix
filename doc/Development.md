@@ -90,6 +90,9 @@ are, so the Torrents page and the player's info show whole-torrent bytes (`Statu
 **Torrent lifetime:** a torrent opened to play is tracked as Play and removed from the session when the player closes
 unless it finished (files stay for the size cleaner); Download torrents stay (and seed) until complete and come back at
 the next start. The session listens for incoming peers (TCP, UPnP) and starts only when something needs it.
+Removing or forgetting a torrent keeps its `<hash>.torrent` and `<hash>.bitv` in `TorrentSession/cache/` (newest 300).
+Re-adding that magnet uses the cached metadata (no peers needed for the file list) and puts the bitfield back, so
+librqbit's fast-resume spot-checks a few pieces instead of re-hashing files already on disk. Deleting files clears it.
 
 ---
 
