@@ -4,24 +4,27 @@
 //! - Windows: run the downloaded installer silently and exit (it relaunches UFlix).
 //!
 //! Copies that can't replace themselves (development builds, unpacked folders) only link to the releases page.
-//! The daily check is a one-shot timer re-armed after each check (first one 30 s after start).
+//! Every start checks once (a few seconds in) and offers a found release in the update prompt, unless the user
+//! skipped that version there.
 
 use crate::runtime::{bg, spawn_ui};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use slint::ComponentHandle;
 use std::path::PathBuf;
 use std::time::Duration;
 
 pub const REPO: Option<&str> = option_env!("UFLIX_UPDATE_REPO");
 
 thread_local! {
-    static TIMER: slint::Timer = slint::Timer::default();
     static PENDING: std::cell::RefCell<Option<Release>> = const { std::cell::RefCell::new(None) };
 }
 
 #[derive(Clone, Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
     #[serde(default)]
     assets: Vec<Asset>,
 }
@@ -153,21 +156,27 @@ fn apply(_file: &std::path::Path, _target: &std::path::Path) -> Result<(), Strin
     Err("updates aren't supported on this OS".into())
 }
 
-/// The daily background check (when enabled in Settings).
-pub fn schedule(first: Duration) {
+/// The found release's notes (GitHub's release text), empty when there are none.
+pub fn notes() -> String {
+    PENDING.with(|p| p.borrow().as_ref().and_then(|r| r.body.clone())).unwrap_or_default().trim().to_string()
+}
+
+/// The start-up check: a newer release that isn't skipped opens the update prompt (a toast while a video plays).
+pub fn check_at_startup(delay: Duration) {
     if REPO.is_none() {
         return;
     }
-    TIMER.with(|t| {
-        t.start(slint::TimerMode::SingleShot, first, || {
-            spawn_ui(async {
-                if engine::settings::check_updates_daily()
-                    && let Outcome::Available(v) = check().await
-                {
-                    crate::ui::toast(format!("UFlix {v} is available: Settings → Updates"));
-                }
-                schedule(Duration::from_secs(24 * 3600));
-            });
-        })
+    slint::Timer::single_shot(delay, || {
+        spawn_ui(async {
+            let Outcome::Available(v) = check().await else { return };
+            if v == engine::settings::skipped_update() {
+                return;
+            }
+            if crate::ui::window().global::<crate::ui::PlayerState>().get_open() {
+                crate::ui::toast(format!("UFlix {v} is available: Settings → Updates"));
+            } else {
+                crate::dialogs::update::open(&v);
+            }
+        });
     });
 }

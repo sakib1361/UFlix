@@ -40,6 +40,12 @@ fn main() -> anyhow::Result<()> {
     diag::start();
     // The femtovg renderer runs on OpenGL, which mpv's render API draws the video into.
     slint::BackendSelector::new().require_opengl().select()?;
+    // the window's app id names its desktop file, so menus and docks show UFlix's icon for it
+    #[cfg(target_os = "linux")]
+    {
+        let _ = slint::set_xdg_app_id(services::desktop_entry::APP_ID);
+        services::desktop_entry::ensure();
+    }
 
     let window = AppWindow::new()?;
     ui::set_window(&window);
@@ -66,9 +72,10 @@ fn main() -> anyhow::Result<()> {
     dialogs::download::init();
     dialogs::subtitles::init();
     dialogs::title::init();
+    dialogs::update::init();
     player::init(&window);
     services::torrents::start();
-    services::updater::schedule(std::time::Duration::from_secs(30));
+    services::updater::check_at_startup(std::time::Duration::from_secs(4));
     // `uflix <file or link>` opens it at start-up
     if let Some(arg) = std::env::args().nth(1).filter(|a| !a.starts_with('-')) {
         slint::Timer::single_shot(std::time::Duration::from_millis(300), move || dialogs::open_dialog::open_text(&arg));

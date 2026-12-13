@@ -35,7 +35,9 @@ setting!(youtube_search_history, set_youtube_search_history, "YtSearchHistory", 
 setting!(subtitle_font_size, set_subtitle_font_size, "SubtitleFontSize", f64, 46.0);
 setting!(subtitle_color, set_subtitle_color, "SubtitleColor", String, "#FFFFFFFF".into());
 setting!(subtitle_font, set_subtitle_font, "SubtitleFont", String, String::new());
-setting!(check_updates_daily, set_check_updates_daily, "CheckUpdatesDaily", bool, true);
+setting!(
+    /// A release version the user chose to skip in the start-up update prompt ("" = none).
+    skipped_update, set_skipped_update, "SkippedUpdate", String, String::new());
 setting!(
     /// Video decoder: "auto" (mpv's auto-safe) or an mpv hwdec value (nvdec, nvdec-copy, vaapi, ..., "no").
     video_decoder, set_video_decoder, "VideoDecoder", String, "auto".into());

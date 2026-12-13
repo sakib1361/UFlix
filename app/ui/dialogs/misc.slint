@@ -124,7 +124,6 @@ export global SettingsState {
     in property <bool> can-update;
     in property <bool> checking;
     in property <float> update-progress: -1;
-    in-out property <bool> daily-check;
     callback close();
     callback save();
     callback pick-folder(string /* "torrent" | "youtube" */);
@@ -427,13 +426,6 @@ export component SettingsDialog inherits DialogFrame {
                             clicked => { SettingsState.open-releases(); }
                         }
                     }
-                    SettingRow {
-                        label: "Check for updates daily";
-                        Toggle {
-                            checked <=> SettingsState.daily-check;
-                            y: (parent.height - self.height) / 2;
-                        }
-                    }
                 }
             }
         }
@@ -453,6 +445,104 @@ export component SettingsDialog inherits DialogFrame {
             has-icon: true;
             icon: Icons.check;
             clicked => { SettingsState.save(); }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ update prompt
+
+export global UpdateState {
+    in-out property <bool> open;
+    in property <string> version;
+    in property <string> notes;
+    in property <string> status;
+    in property <float> progress: -1; // 0..100 while downloading
+    callback install();
+    callback skip();
+    callback later();
+}
+
+export component UpdateDialog inherits DialogFrame {
+    title: "Update available";
+    card-width: 560px;
+    card-height: UpdateState.notes != "" ? 460px : 250px;
+    close => {
+        if UpdateState.progress < 0 { UpdateState.later(); }
+    }
+    VerticalLayout {
+        padding: Theme.gap-l;
+        padding-top: 0;
+        spacing: Theme.gap-m;
+        HorizontalLayout {
+            spacing: Theme.gap-m;
+            Image {
+                source: Icons.update;
+                width: 32px;
+                colorize: Theme.accent-hover;
+                y: (parent.height - self.height) / 2;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: "UFlix " + UpdateState.version + " is available";
+                    color: Theme.text;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "You have " + SettingsState.version + ". Updating restarts UFlix.";
+                    color: Theme.text-3;
+                    font-size: Theme.font-small;
+                }
+            }
+        }
+        if UpdateState.notes != "": Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.radius-s;
+            background: Theme.surface-2;
+            ScrollView {
+                VerticalLayout {
+                    padding: Theme.gap-m;
+                    Text {
+                        text: UpdateState.notes;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        if UpdateState.notes == "": Rectangle { vertical-stretch: 1; }
+        if UpdateState.progress >= 0: Slider {
+            value: UpdateState.progress / 100;
+        }
+        if UpdateState.status != "": Text {
+            text: UpdateState.status;
+            color: Theme.text-3;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.gap-s;
+            Button {
+                text: "Skip this version";
+                kind: ButtonKind.plain;
+                enabled: UpdateState.progress < 0;
+                clicked => { UpdateState.skip(); }
+            }
+            Button {
+                text: "Ask later";
+                kind: ButtonKind.tonal;
+                enabled: UpdateState.progress < 0;
+                clicked => { UpdateState.later(); }
+            }
+            Button {
+                text: "Download and update";
+                has-icon: true;
+                icon: Icons.update;
+                enabled: UpdateState.progress < 0;
+                clicked => { UpdateState.install(); }
+            }
         }
     }
 }

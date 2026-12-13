@@ -9,11 +9,16 @@ fn home() -> PathBuf {
     BaseDirs::new().map(|b| b.home_dir().to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// `$XDG_DATA_HOME` (`~/.local/share`) on Linux; the user's data root elsewhere.
+pub fn data_home() -> PathBuf {
+    BaseDirs::new().map(|b| b.data_dir().to_path_buf()).unwrap_or_else(|| home().join(".local/share"))
+}
+
 pub fn data_folder() -> PathBuf {
     let root = if cfg!(windows) {
         UserDirs::new().and_then(|u| u.document_dir().map(|d| d.to_path_buf())).unwrap_or_else(home)
     } else {
-        BaseDirs::new().map(|b| b.data_dir().to_path_buf()).unwrap_or_else(|| home().join(".local/share"))
+        data_home()
     };
     root.join(APP_NAME)
 }

@@ -60,10 +60,10 @@ for the whole app while playing (the C# Uno app: 4.9–5.8 %, 23–31 %, 250–2
 | `cards.rs`, `images.rs` | card lists with images loaded in the background (disk cache → decode at display width → 200-entry LRU) |
 | `open.rs` | library titles open their dialog; everything else the player |
 | `pages/` | `home` (rows, TMDB search), `discover`, `youtube`, `tv`, `torrents` |
-| `dialogs/` | `title` (movie/show + sources), `settings`, `open_dialog`, `download` (yt-dlp), `subtitles` |
+| `dialogs/` | `title` (movie/show + sources), `settings`, `open_dialog`, `download` (yt-dlp), `subtitles`, `update` (start-up update prompt) |
 | `player/video.rs` | the single mpv instance, render notifier, `ready()` (load only once the render context exists) |
 | `player/session.rs` | the playing item and its queue (playlist / Up next / torrent files), sources, events, menus, info, advanced controls, watchlist |
-| `services/` | `torrents` (session, Play/Download tracking), `keep_awake` (D-Bus / SetThreadExecutionState), `updater` |
+| `services/` | `torrents` (session, Play/Download tracking), `keep_awake` (D-Bus / SetThreadExecutionState), `updater`, `desktop_entry` (Linux menu entry) |
 | `tour.rs` | `UFLIX_TOUR` screenshots |
 | `ui/` | Slint: `theme`, `icons` (Material SVGs), `widgets`, `pages/`, `dialogs/`, `player.slint`, `main.slint` |
 
@@ -164,7 +164,13 @@ librqbit's fast-resume spot-checks a few pieces instead of re-hashing files alre
 - **librqbit** replaced the C++ libtorrent wrapper (tsdl): no native build, Apache-2.0.
 - **SQLite** (`<data>/LocalData.sqlite`) replaced LiteDB; the old data is not imported.
 - **Self-updater** over GitHub releases (+ `SHA256SUMS`) replaced Velopack: AppImage swapped in place, Windows installer
-  run silently.
+  run silently. Every start checks once (4 s in) and opens the update prompt: Download and update / Skip this version
+  (stored as `SkippedUpdate`; Settings → Check now still offers it) / Ask later (next start). A playing video gets a toast.
+- **Linux menu entry:** the AppImage writes `$XDG_DATA_HOME/applications/uflix.desktop` (from `packaging/linux/uflix.desktop`,
+  `Exec` = `$APPIMAGE`, marked `X-UFlix-Generated`) and the hicolor icon when missing; it leaves a user's or an AppImage
+  integrator's entry alone and rewrites only its own when the AppImage moved. The window's app id is `uflix` to match.
+- **Windows icon:** `app/build.rs` embeds `packaging/windows/uflix.ico` in `uflix.exe` (`winresource`, needs the SDK's
+  `rc.exe`); the installer's shortcuts also name the `uflix.ico` installed beside it.
 - **Data folders** are unchanged from the C# app (`~/.local/share/UFlix`, `Documents\UFlix`, `~/Downloads/UFlix`).
 - **Licence:** GPL-3.0-or-later; every dependency must stay GPLv3-compatible (Slint is used under GPLv3).
 

@@ -81,7 +81,6 @@ pub fn open() {
         TV_LINKS.with(|t| *t.borrow_mut() = Some(model.clone()));
         x.set_tv_links(ModelRc::from(model));
         x.set_new_tv_link(SharedString::new());
-        x.set_daily_check(s::check_updates_daily());
         x.set_can_update(updater::REPO.is_some());
         x.set_update_status(
             if updater::REPO.is_none() {
@@ -121,7 +120,6 @@ fn save() {
             s::set_tv_links(links);
             crate::pages::tv::links_changed();
         }
-        s::set_check_updates_daily(x.get_daily_check());
         if let Some(d) = player::decoders().get(x.get_decoder() as usize) {
             let value = d.value(x.get_decoder_copy());
             if value != s::video_decoder() {

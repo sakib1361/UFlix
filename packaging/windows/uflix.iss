@@ -15,7 +15,7 @@ PrivilegesRequired=lowest
 OutputDir=..\..\out\windows
 OutputBaseFilename=UFlix-win-Setup
 SetupIconFile=uflix.ico
-UninstallDisplayIcon={app}\uflix.exe
+UninstallDisplayIcon={app}\uflix.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -26,10 +26,12 @@ LicenseFile=..\..\LICENSE
 Source: "..\..\target\release\uflix.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\runtimes\win-x64\native\*"; DestDir: "{app}\runtimes\win-x64\native"; Flags: ignoreversion recursesubdirs
 Source: "..\..\LICENSE"; DestDir: "{app}"
+Source: "uflix.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\UFlix"; Filename: "{app}\uflix.exe"
-Name: "{userdesktop}\UFlix"; Filename: "{app}\uflix.exe"
+; the exe embeds the icon too; naming the .ico keeps shortcuts right even if that resource is missing
+Name: "{group}\UFlix"; Filename: "{app}\uflix.exe"; IconFilename: "{app}\uflix.ico"
+Name: "{userdesktop}\UFlix"; Filename: "{app}\uflix.exe"; IconFilename: "{app}\uflix.ico"
 
 [Run]
 Filename: "{app}\uflix.exe"; Flags: nowait postinstall skipifsilent

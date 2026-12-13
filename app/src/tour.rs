@@ -63,6 +63,7 @@ fn close_dialogs() {
     win.global::<OpenState>().set_open(false);
     win.global::<DownloadState>().set_open(false);
     win.global::<SubtitlesState>().set_open(false);
+    win.global::<UpdateState>().set_open(false);
     win.global::<TvState>().set_picker_open(false);
     win.global::<HomeState>().set_results_open(false);
 }
@@ -144,6 +145,15 @@ fn full_steps() -> Vec<Step> {
             x.invoke_add_tv_link();
         }),
         step("settings-updates", 1000, || w().global::<SettingsState>().set_tab(4)),
+        step("update-prompt", 1200, || {
+            close_dialogs();
+            dialogs::update::open("9.9.9");
+            w().global::<UpdateState>().set_notes(
+                "- Torrents: replaying a downloaded file starts at once\n- Torrents page and player info show whole-torrent \
+                 progress and size\n- Player: a long line of release notes wraps inside the box instead of running off its edge"
+                    .into(),
+            );
+        }),
         step("open", 1200, || {
             close_dialogs();
             dialogs::open_dialog::open();
