@@ -4,11 +4,11 @@
 use super::video::{TorrentSource, player};
 use crate::cards::CardList;
 use crate::runtime::{bg, spawn_ui};
-use crate::ui::{self, MenuItem, PlayerState, Shell, Stat};
+use crate::ui::{self, Card, MenuItem, PlayerState, Shell, Stat};
 use engine::models::{ContentType, MediaItem, MediaType};
 use engine::youtube::{self, StreamSet};
 use mpv::{EndReason, Event, LoadOptions, Track, TrackType};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelExt, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,6 +48,10 @@ struct Session {
     queue: Vec<MediaItem>,
     index: usize,
     list_cards: Option<CardList>,
+    /// The seasons of a torrent whose files span several, for the side panel's picker (else empty).
+    seasons: Vec<Option<i32>>,
+    /// The queue entries the side panel shows, by queue index (empty: all of them).
+    view: Vec<usize>,
     torrent: Option<TorrentPlay>,
     streams: Option<StreamSet>,
     quality: usize,
@@ -128,6 +132,8 @@ pub fn open(mut item: MediaItem) {
         p.set_details_description("".into());
         p.set_description_expanded(false);
         p.set_list(ModelRc::default());
+        p.set_list_groups(ModelRc::default());
+        p.set_list_group(0);
         p.set_has_prev(false);
         p.set_has_next(false);
         p.set_autoplay(engine::settings::autoplay());
@@ -219,8 +225,11 @@ fn set_queue(kind: Queue, items: Vec<MediaItem>, index: usize, title: &str) {
         })
         .collect();
     cards.push_all(specs);
+    let seasons = if kind == Queue::Files { file_seasons(&items) } else { Vec::new() };
     with(|s| {
         s.queue_kind = Some(kind);
+        s.seasons = seasons;
+        s.view = Vec::new();
         s.queue = items;
         s.index = index;
         s.list_cards = Some(cards.clone());
@@ -228,24 +237,78 @@ fn set_queue(kind: Queue, items: Vec<MediaItem>, index: usize, title: &str) {
     refresh_list(title);
 }
 
-/// Shows the queue in the side panel and marks the current entry.
+/// Shows the queue in the side panel and marks the current entry; for a torrent with several seasons, the playing
+/// file's season.
 fn refresh_list(title: &str) {
-    let Some(Some((cards, index, kind, len))) =
-        with(|s| s.list_cards.clone().map(|c| (c, s.index, s.queue_kind.unwrap_or(Queue::None), s.queue.len())))
-    else {
+    let group = with(|s| {
+        let current = s.queue.get(s.index).map(|m| file_season(&m.title));
+        s.seasons.iter().position(|g| Some(*g) == current).unwrap_or(0)
+    });
+    show_list(title, group.unwrap_or(0));
+}
+
+/// Shows the queue in the side panel, only the files of `group` (an index into the seasons) when there are seasons.
+fn show_list(title: &str, group: usize) {
+    let Some(Some((cards, season, index, list_index, kind, len, groups))) = with(|s| {
+        let cards = s.list_cards.clone()?;
+        let season = s.seasons.get(group).copied();
+        s.view = match season {
+            Some(season) => (0..s.queue.len()).filter(|&i| file_season(&s.queue[i].title) == season).collect(),
+            None => Vec::new(),
+        };
+        let list_index = match season {
+            Some(_) => s.view.iter().position(|&i| i == s.index).map_or(-1, |p| p as i32),
+            None => s.index as i32,
+        };
+        let groups: Vec<SharedString> = s.seasons.iter().map(|g| season_label(*g).into()).collect();
+        Some((cards, season, s.index, list_index, s.queue_kind.unwrap_or(Queue::None), s.queue.len(), groups))
+    }) else {
         return;
+    };
+    // the cards' titles are the file names, so the filter matches the view above
+    let model = match season {
+        Some(season) => ModelRc::new(cards.model().filter(move |c: &Card| file_season(&c.title) == season)),
+        None => cards.model(),
     };
     let title = title.to_string();
     ps(|p| {
-        p.set_list(cards.model());
-        p.set_list_index(index as i32);
+        p.set_list(model);
+        p.set_list_index(list_index);
         p.set_list_title(title.into());
+        p.set_list_groups(ModelRc::from(Rc::new(VecModel::from(groups))));
+        p.set_list_group(group as i32);
         p.set_side_available(kind != Queue::None && len > 0 && (kind != Queue::Files || len > 1));
         p.set_show_autoplay(matches!(kind, Queue::Related | Queue::Playlist));
         p.set_has_next(index + 1 < len);
         p.set_has_prev(index > 0 && kind != Queue::Related);
     });
     update_video_margin();
+}
+
+/// The side panel's season picker changed.
+pub fn list_group_select(group: usize) {
+    show_list(&ps(|p| p.get_list_title()), group);
+}
+
+/// A torrent file's season, from its SxxEyy (`None`: no season in the name).
+fn file_season(name: &str) -> Option<i32> {
+    engine::parse::parse_name(name).season
+}
+
+/// The seasons of a torrent's files when they span two or more (files without one last, as "Other"), else none.
+fn file_seasons(items: &[MediaItem]) -> Vec<Option<i32>> {
+    let mut seasons: Vec<Option<i32>> = items.iter().map(|m| file_season(&m.title)).collect();
+    seasons.sort_unstable_by_key(|s| (s.is_none(), *s));
+    seasons.dedup();
+    if seasons.iter().filter(|s| s.is_some()).count() > 1 { seasons } else { Vec::new() }
+}
+
+fn season_label(season: Option<i32>) -> String {
+    match season {
+        Some(0) => "Specials".to_string(),
+        Some(n) => format!("Season {n}"),
+        None => "Other".to_string(),
+    }
 }
 
 fn set_loading(loading: bool, text: &str) {
@@ -821,7 +884,8 @@ fn select(kind: Option<Queue>, index: usize) {
 }
 
 pub fn list_select(index: usize) {
-    let kind = with(|s| s.queue_kind).flatten();
+    // the side panel may show one season: its row to the queue index
+    let Some((kind, index)) = with(|s| (s.queue_kind, s.view.get(index).copied().unwrap_or(index))) else { return };
     if kind == Some(Queue::Related) {
         // a related video starts its own "up next"
         if let Some(Some(item)) = with(|s| s.queue.get(index).cloned()) {
@@ -1227,4 +1291,23 @@ pub fn close() {
     w.global::<Shell>().set_toast("".into());
     crate::pages::home::refresh_watchlist();
     crate::pages::youtube::refresh_continue_watching();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(names: &[&str]) -> Vec<MediaItem> {
+        names.iter().map(|n| MediaItem { title: n.to_string(), ..Default::default() }).collect()
+    }
+
+    #[test]
+    fn seasons_only_when_several() {
+        let one = items(&["Show.S01E01.1080p.mkv", "Show.S01E02.1080p.mkv", "Sample.mkv"]);
+        assert!(file_seasons(&one).is_empty());
+        let many = items(&["Show.S02E01.mkv", "Show.S01E01.mkv", "Extras.mkv", "Show.S00E01.mkv", "Show.S01E02.mkv"]);
+        assert_eq!(file_seasons(&many), vec![Some(0), Some(1), Some(2), None]);
+        assert_eq!(season_label(Some(0)), "Specials");
+        assert_eq!(season_label(Some(2)), "Season 2");
+    }
 }

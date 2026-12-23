@@ -87,6 +87,11 @@ episodes keep downloading after the player closes and across restarts. Playing a
 again; closing the player widens it back. A narrowed torrent counts as Finished in librqbit once its selected files
 are, so the Torrents page and the player's info show whole-torrent bytes (`Status::size` / `have_bytes`).
 
+**Torrent file list:** the side panel lists the torrent's videos ("Files in this torrent"). When their names span two or
+more seasons (SxxEyy), a season ComboBox sits in the panel's header and the list shows one season (`Session::seasons` /
+`view`, a `FilterModel` over the cards); files without a season go under "Other", season 0 is "Specials". Playing a
+file switches the picker to its season.
+
 **Torrent lifetime:** a torrent opened to play is tracked as Play and removed from the session when the player closes
 unless it finished (files stay for the size cleaner); Download torrents stay (and seed) until complete and come back at
 the next start. The session listens for incoming peers (TCP, UPnP) and starts only when something needs it.

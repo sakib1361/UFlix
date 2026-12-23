@@ -1,6 +1,6 @@
 // The player: mpv draws the video underneath every frame; this page is the translucent overlay on top.
 
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Card, IconButton, Button, ButtonKind, Chip, Busy, Slider, Toggle, Tooltip } from "widgets.slint";
@@ -56,6 +56,9 @@ export global PlayerState {
     in property <string> list-title;
     in property <[Card]> list;
     in property <int> list-index;
+    // a picker over the list (a torrent's seasons) when it has two or more groups
+    in property <[string]> list-groups;
+    in-out property <int> list-group;
     in property <bool> show-autoplay;
     in-out property <bool> autoplay;
     // info
@@ -89,6 +92,7 @@ export global PlayerState {
     callback toggle-info();
     callback toggle-theater();
     callback list-select(int);
+    callback list-group-select(int);
     callback set-autoplay(bool);
     callback open-channel();
     callback width-changed(length);
@@ -516,6 +520,12 @@ component SidePanel inherits Rectangle {
                 overflow: elide;
             }
             Rectangle { horizontal-stretch: 1; }
+            if PlayerState.list-groups.length > 1: ComboBox {
+                width: 150px;
+                model: PlayerState.list-groups;
+                current-index <=> PlayerState.list-group;
+                selected => { PlayerState.list-group-select(self.current-index); }
+            }
             if PlayerState.show-autoplay: Text {
                 text: "Autoplay";
                 color: Theme.text-2;

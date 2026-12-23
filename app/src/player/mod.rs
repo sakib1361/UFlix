@@ -58,6 +58,7 @@ pub fn init(window: &ui::AppWindow) {
     p.on_toggle_info(session::toggle_info);
     p.on_toggle_theater(session::toggle_theater);
     p.on_list_select(|i| session::list_select(i as usize));
+    p.on_list_group_select(|i| session::list_group_select(i.max(0) as usize));
     p.on_set_autoplay(engine::settings::set_autoplay);
     p.on_open_channel(session::open_channel);
     p.on_width_changed(|_| session::update_video_margin());
