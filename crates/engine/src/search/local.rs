@@ -31,7 +31,7 @@ fn local(title: String, path: &Path) -> TorrentInfo {
     }
 }
 
-fn crate_size(bytes: u64) -> String {
+pub(super) fn crate_size(bytes: u64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut v = bytes as f64;
     let mut i = 0;

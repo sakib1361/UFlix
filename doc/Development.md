@@ -87,6 +87,10 @@ episodes keep downloading after the player closes and across restarts. Playing a
 again; closing the player widens it back. A narrowed torrent counts as Finished in librqbit once its selected files
 are, so the Torrents page and the player's info show whole-torrent bytes (`Status::size` / `have_bytes`).
 
+**PirateBay search:** reads the result table of an HTML proxy (default `piratebay.party`); when that fails, takes over
+8 s or finds nothing, it asks `apibay.org/q.php`, the JSON API behind thepiratebay.org. Saving Settings stores every
+engine URL, so when a default dies, `Engine::url` must also treat the old one as unset (as it does for `tpb.party`).
+
 **Torrent file list:** the side panel lists the torrent's videos ("Files in this torrent"). When their names span two or
 more seasons (SxxEyy), a season ComboBox sits in the panel's header and the list shows one season (`Session::seasons` /
 `view`, a `FilterModel` over the cards); files without a season go under "Other", season 0 is "Specials". Playing a

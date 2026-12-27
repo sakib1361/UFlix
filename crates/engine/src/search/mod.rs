@@ -1,4 +1,4 @@
-//! Torrent search for library titles: PirateBay (HTML), two Stremio addons (Torrentio, TorrentsDB) and local folders.
+//! Torrent search for library titles: PirateBay (HTML proxy, else JSON API), two Stremio addons (Torrentio, TorrentsDB) and local folders.
 //! A user-set URL per engine is kept in Settings.
 
 mod local;
@@ -44,7 +44,7 @@ impl Engine {
 
     fn default_url(self) -> &'static str {
         match self {
-            Engine::PirateBay => "https://tpb.party",
+            Engine::PirateBay => "https://piratebay.party",
             Engine::Torrentio => TORRENTIO,
             Engine::TorrentsDb => TORRENTSDB,
             Engine::Local => "",
@@ -58,6 +58,8 @@ impl Engine {
             .find(|s| s.name == self.key())
             .map(|s| s.url)
             .filter(|u| !u.trim().is_empty() || self == Engine::Local)
+            // Saving Settings stores every URL, so the dead old default counts as unset.
+            .filter(|u| self != Engine::PirateBay || u.trim().trim_end_matches('/') != "https://tpb.party")
             .unwrap_or_else(|| self.default_url().to_string())
     }
 
